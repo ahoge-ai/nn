@@ -251,8 +251,46 @@ export function compileDensity(doc: DensityDocument, resolution: [number, number
   };
 }
 
+/**
+ * World coordinates along each axis of a grid.
+ *
+ * When the origin is a whole number of spacings (a lattice-aligned grid),
+ * each coordinate is computed from its global lattice index as
+ * `(origin / spacing + k) * spacing`, so a world point gets bit-identical
+ * coordinates, and therefore identical density, from every aligned chunk
+ * that contains it. Unaligned grids fall back to `origin + k * spacing`.
+ */
 export function axisCoordinates(grid: Grid): { x: Float32Array; y: Float32Array; z: Float32Array } {
   const s = typeof grid.spacing === "number" ? [grid.spacing, grid.spacing, grid.spacing] : grid.spacing;
-  const axis = (i: 0 | 1 | 2) => Float32Array.from({ length: grid.resolution[i] }, (_, k) => grid.origin[i] + k * s[i]!);
+  const axis = (i: 0 | 1 | 2) => {
+    const step = s[i]!;
+    const base = grid.origin[i] / step;
+    const aligned = Number.isInteger(base);
+    return Float32Array.from({ length: grid.resolution[i] }, (_, k) => (aligned ? (base + k) * step : grid.origin[i] + k * step));
+  };
   return { x: axis(0), y: axis(1), z: axis(2) };
+}
+
+export interface CompiledPoints {
+  graph: Graph;
+  count: number;
+  /** The graph inputs for `count` points given as separate x, y and z arrays. */
+  inputsFor(points: { x: ArrayLike<number>; y: ArrayLike<number>; z: ArrayLike<number> }): Record<string, Float32Array>;
+}
+
+/**
+ * Compiles a document to evaluate a list of `count` arbitrary points rather
+ * than a grid. The output `density` has shape [count]. Each point's value
+ * depends only on that point, so how points are batched doesn't matter.
+ */
+export function compileDensityPoints(doc: DensityDocument, count: number): CompiledPoints {
+  const b = new GraphBuilder();
+  const coords: [Operand, Operand, Operand] = [b.input("x", [count]), b.input("y", [count]), b.input("z", [count])];
+  const value = new GraphWalker(doc, b, coords).eval(doc.density);
+  const graph = b.build({ density: b.expand(value, [count]) });
+  const take = (a: ArrayLike<number>) => {
+    if (a.length !== count) throw new Error(`Expected ${count} coordinates, got ${a.length}`);
+    return Float32Array.from(a);
+  };
+  return { graph, count, inputsFor: (p) => ({ x: take(p.x), y: take(p.y), z: take(p.z) }) };
 }

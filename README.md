@@ -12,7 +12,7 @@ graph at runtime, and run the graph on whichever backend the browser has.
 | --- | --- |
 | `packages/graph` (`@ahoge/graph`) | Backend-neutral tensor graph: a builder with broadcasting, constant folding and node sharing, plus executors. `@ahoge/graph/cpu` is a plain-JS reference; `@ahoge/graph/tfjs` runs on TF.js (WebGPU, WebGL or CPU). |
 | `packages/density` (`@ahoge/density`) | Reproducible seeds (`Seed`), the JSON density format (validated with zod), seeded gradient and cellular noise, the compiler from a document to a graph, and density-weighted point scattering. Includes a scalar evaluator used as the test reference. |
-| `packages/cosmos` (`@ahoge/cosmos`) | Universe configuration: one root seed forked per layer. Currently builds the cosmic web density field and the seed for scattering galaxies through it. |
+| `packages/cosmos` (`@ahoge/cosmos`) | Universe configuration: one root seed forked per layer. Builds the cosmic web density field and finds galaxies in any region (`galaxiesIn`) as discrete objects with stable identities. |
 | `apps/playground` (`@ahoge/playground`) | React app: edit a document, pick a grid and backend, view slices, projections or a 3D point cloud. |
 
 The graph's op set is kept to things WebNN also has (element-wise maths,
@@ -44,6 +44,21 @@ of a world can be generated alone, in any order, with the same result. The
 hashes are 32-bit integer maths, identical on every platform. Changing them
 changes every universe, which is why `UniverseConfig` carries a `version`.
 
+## Galaxies
+
+Galaxies live on a fixed lattice of ownership cells (`galaxies.cellSize`),
+separate from any density sampling grid. A galaxy's identity is its cell's
+integer coordinates plus a local index (`"12,-3,40#0"`). Its position and
+whether it exists depend only on the universe seed, that identity and the
+density at its own position, so `galaxiesIn(config, box)` returns the same
+galaxies for a region asked for at once or in chunks, in any order. Each
+galaxy carries its own `seed` (forked from its identity) for generating what's
+inside it.
+
+Results are reproducible for the same seed, config *and backend*. Different
+backends can differ in the last bits of a density value, which can flip a
+galaxy right at the existence threshold.
+
 ## Density documents
 
 ```json
@@ -71,9 +86,12 @@ edges where three cells meet). `noise` takes `seed`, `frequency`, `octaves`, `la
 `persistence`, `amplitude`, and an optional `at: [x, y, z]` of functions to
 warp where it samples. See `packages/density/src/schema.ts`.
 
-A document is compiled for a grid *resolution*. The grid's origin and spacing
-are graph inputs, so moving the grid reuses the compiled graph. The output has
-shape `[nz, ny, nx]`.
+A document is compiled for a grid *resolution* (`compileDensity`) or for a
+list of points (`compileDensityPoints`). The grid's origin and spacing are
+graph inputs, so moving the grid reuses the compiled graph. The output has
+shape `[nz, ny, nx]`. When the origin is a whole number of spacings,
+coordinates come from global lattice indices, so overlapping chunks agree
+bit for bit.
 
 ## Known limits
 

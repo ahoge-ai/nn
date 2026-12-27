@@ -9,10 +9,11 @@ import {
   type CompiledDensity,
   type DensityDocument,
   type Grid,
+  type PointCloud,
 } from "@ahoge/density";
-import { cosmicWebDocument, defaultUniverse } from "@ahoge/cosmos";
+import { cosmicWebDocument, defaultUniverse, galaxiesIn, type UniverseConfig } from "@ahoge/cosmos";
 import { drawDensity, type ViewAxis, type ViewMode } from "./render";
-import { BACKENDS, executorFor, type BackendId } from "./run";
+import { BACKENDS, executorFactory, executorFor, type BackendId } from "./run";
 import { PointCloudView } from "./PointCloudView";
 
 type Mode = ViewMode | "points";
@@ -23,16 +24,19 @@ interface PlaygroundPreset {
   document: DensityDocument;
   grid: Grid;
   mode?: Mode;
+  /** For presets built from a universe: show its real galaxies in 3D. */
+  universe?: UniverseConfig;
 }
 
 const presets: PlaygroundPreset[] = [
   {
     name: "Cosmic web",
     description:
-      "From @ahoge/cosmos: warped cellular noise, dense along filaments where three voids meet, fainter on the walls between two. Points are galaxies scattered by density.",
+      "From @ahoge/cosmos: warped cellular noise, dense along filaments where three voids meet, fainter on the walls between two. In 3D, points are the universe's galaxies on their fixed lattice (edit the JSON to fall back to plain density scattering).",
     document: cosmicWebDocument(defaultUniverse),
     grid: { origin: [0, 0, 0], resolution: [128, 128, 128], spacing: 1.5 },
     mode: "points",
+    universe: defaultUniverse,
   },
   ...densityPresets,
 ];
@@ -82,7 +86,7 @@ export function App() {
   const [axis, setAxis] = useState<ViewAxis>("z");
   const [slice, setSlice] = useState(48);
   const [mode, setMode] = useState<Mode>(preset.mode ?? "solid");
-  const [gain, setGain] = useState(0.35);
+  const [gain, setGain] = useState(preset.universe?.galaxies.gain ?? 0.35);
   const [pointSize, setPointSize] = useState(1.2);
   const [result, setResult] = useState<Result>();
   const [error, setError] = useState<string>();
@@ -98,6 +102,7 @@ export function App() {
     setResolution(p.grid.resolution);
     setSpacing(typeof p.grid.spacing === "number" ? p.grid.spacing : 1);
     setMode(p.mode ?? "solid");
+    setGain(p.universe?.galaxies.gain ?? 0.35);
   };
 
   // Compiling depends only on the document and the resolution; moving the
@@ -146,10 +151,41 @@ export function App() {
   // Points are keyed by the document's seed, so the same document and grid
   // always scatter the same points.
   const pointSeed = compiled.doc ? Seed.of(compiled.doc.seed).fork("points") : undefined;
-  const cloud = useMemo(
-    () => (mode === "points" && result && pointSeed ? samplePoints(result.data, result.grid, pointSeed, { gain }) : undefined),
-    [mode, result, pointSeed?.value, gain],
+  // A universe preset whose JSON hasn't been edited shows its real galaxies:
+  // discrete objects on the universe's own lattice, independent of the grid.
+  const universe = preset.universe && text === JSON.stringify(preset.document, null, 2) ? preset.universe : undefined;
+  const scattered = useMemo(
+    () => (mode === "points" && !universe && result && pointSeed ? samplePoints(result.data, result.grid, pointSeed, { gain }) : undefined),
+    [mode, universe, result, pointSeed?.value, gain],
   );
+  const [galaxies, setGalaxies] = useState<{ cloud: PointCloud; ms: number }>();
+  useEffect(() => {
+    setGalaxies(undefined);
+    if (mode !== "points" || !universe || !result) return;
+    const g = result.grid;
+    const s = typeof g.spacing === "number" ? [g.spacing, g.spacing, g.spacing] : g.spacing;
+    const box = { min: g.origin, max: g.origin.map((o, i) => o + g.resolution[i]! * s[i]!) as Vec3 };
+    let stale = false;
+    const timer = setTimeout(async () => {
+      try {
+        const executor = await executorFactory(backend);
+        const start = performance.now();
+        const found = await galaxiesIn({ ...universe, galaxies: { ...universe.galaxies, gain } }, box, { executor, chunkCells: 32 });
+        if (stale) return;
+        const positions = new Float32Array(found.length * 3);
+        found.forEach((x, i) => positions.set(x.position, i * 3));
+        const values = Float32Array.from(found, (x) => x.density);
+        setGalaxies({ cloud: { positions, values, count: found.length, truncated: false }, ms: performance.now() - start });
+      } catch (e) {
+        if (!stale) setError(e instanceof Error ? e.message : String(e));
+      }
+    }, 150);
+    return () => {
+      stale = true;
+      clearTimeout(timer);
+    };
+  }, [mode, universe, result, backend, gain]);
+  const cloud = universe ? galaxies?.cloud : scattered;
   const view = useMemo(() => {
     if (!result) return undefined;
     const g = result.grid;
@@ -216,7 +252,7 @@ export function App() {
           {mode === "points" ? (
             <>
               <label className="field grow">
-                <span>Point probability per unit density: {gain.toFixed(2)}</span>
+                <span>{universe ? "Galaxy" : "Point"} probability per unit density: {gain.toFixed(2)}</span>
                 <input type="range" min={0.02} max={2} step={0.01} value={gain} onChange={(e) => setGain(Number(e.target.value))} />
               </label>
               <label className="field grow">
@@ -257,7 +293,10 @@ export function App() {
             <span>
               {result.resolution.join("×")} = {(result.data.length / 1e6).toFixed(2)}M samples in {result.ms.toFixed(1)} ms on{" "}
               {BACKENDS.find((b) => b.id === result.backend)?.label}
-              {cloud && ` · ${cloud.count.toLocaleString()} points${cloud.truncated ? " (capped)" : ""}`}
+              {cloud &&
+                (universe
+                  ? ` · ${cloud.count.toLocaleString()} galaxies found in ${galaxies!.ms.toFixed(0)} ms`
+                  : ` · ${cloud.count.toLocaleString()} points${cloud.truncated ? " (capped)" : ""}`)}
               {busy && " · running…"}
             </span>
           ) : (

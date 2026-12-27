@@ -1,5 +1,12 @@
 export * from "./schema";
-export { compileDensity, sampleDensity, axisCoordinates, type CompiledDensity } from "./compile";
+export {
+  compileDensity,
+  compileDensityPoints,
+  sampleDensity,
+  axisCoordinates,
+  type CompiledDensity,
+  type CompiledPoints,
+} from "./compile";
 export { perlin, perlinGraph, cells, cellsGraph, noiseTables, type NoiseTables } from "./noise";
 export { Seed, mixSeed, hashString, mulberry32, type Random } from "./seed";
 export { presets, type Preset } from "./presets";

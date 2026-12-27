@@ -18,3 +18,11 @@ export async function executorFor(backend: BackendId, graph: Graph): Promise<Exe
   if (!(await useTfBackend(name))) throw new Error(`${name} isn't available in this browser`);
   return compileTf(graph);
 }
+
+/** Readies a backend once, then returns a synchronous executor factory for it. */
+export async function executorFactory(backend: BackendId): Promise<(graph: Graph) => Executor> {
+  if (backend === "reference") return compileCpu;
+  const name = backend.slice("tfjs-".length) as TfBackend;
+  if (!(await useTfBackend(name))) throw new Error(`${name} isn't available in this browser`);
+  return compileTf;
+}

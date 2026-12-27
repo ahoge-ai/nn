@@ -4,7 +4,8 @@
  * and each layer can be generated on its own.
  *
  *   root ─ "cosmic-web"  → the large-scale density field (filaments, walls, voids)
- *        ─ "galaxies"    → where galaxies are placed within that field
+ *        ─ "galaxies"    → galaxies on a fixed lattice of ownership cells
+ *                          └ "galaxy" (cell, index) → each galaxy's own seed
  */
 import { Seed, type DensityDocument, type DensityFn } from "@ahoge/density";
 
@@ -23,6 +24,15 @@ export interface CosmicWebConfig {
   clumping: number;
 }
 
+export interface GalaxyConfig {
+  /** Side of each ownership cell, in world units. Fixed per universe. */
+  cellSize: number;
+  /** Candidate galaxies per cell. */
+  perCell: number;
+  /** A candidate exists with probability clamp(density × gain, 0, 1). */
+  gain: number;
+}
+
 export interface UniverseConfig {
   /**
    * The generation algorithm version. Bump it whenever a change would alter
@@ -31,12 +41,14 @@ export interface UniverseConfig {
   version: 1;
   seed: number | string;
   web: CosmicWebConfig;
+  galaxies: GalaxyConfig;
 }
 
 export const defaultUniverse: UniverseConfig = {
   version: 1,
   seed: 12345,
   web: { cellSize: 40, filamentWidth: 0.16, wallWidth: 0.05, wallStrength: 0.12, warp: 0.25, clumping: 0.6 },
+  galaxies: { cellSize: 3, perCell: 1, gain: 1.5 },
 };
 
 export function universeSeed(config: UniverseConfig): Seed {
@@ -44,7 +56,7 @@ export function universeSeed(config: UniverseConfig): Seed {
   return Seed.from(config.seed);
 }
 
-/** The seed for scattering galaxies through the cosmic web. */
+/** The seed of the galaxy layer; each galaxy forks its own from this. */
 export function galaxySeed(config: UniverseConfig): Seed {
   return universeSeed(config).fork("galaxies");
 }
@@ -99,3 +111,5 @@ export function cosmicWebDocument(config: UniverseConfig): DensityDocument {
     },
   };
 }
+
+export * from "./galaxies";

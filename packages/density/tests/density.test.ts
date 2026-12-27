@@ -3,6 +3,7 @@ import { compileCpu } from "@ahoge/graph/cpu";
 import { compileTf, useTfBackend } from "@ahoge/graph/tfjs";
 import {
   compileDensity,
+  compileDensityPoints,
   noiseTables,
   parseDensityDocument,
   perlin,
@@ -120,5 +121,39 @@ describe("parseDensityDocument", () => {
     expect(() => parseDensityDocument({ seed: 1, density: { type: "noise", octaves: 0 } })).toThrow();
     expect(() => parseDensityDocument({ seed: 1, density: { type: "wobble" } })).toThrow();
     expect(() => parseDensityDocument({ density: 1 })).toThrow();
+  });
+});
+
+describe("lattice-aligned grids", () => {
+  it("give bit-identical values at shared points from different chunks", async () => {
+    const doc = presets[1]!.document;
+    const spacing = 0.7;
+    const run = async (origin: [number, number, number]) => {
+      const grid: Grid = { origin, resolution: [6, 6, 6], spacing };
+      const c = compileDensity(doc, grid.resolution);
+      return (await compileCpu(c.graph).run(c.inputsFor(grid))).density!;
+    };
+    // The second chunk starts 4 lattice steps further along every axis.
+    const a = await run([-7 * spacing, 3 * spacing, 11 * spacing]);
+    const b = await run([-3 * spacing, 7 * spacing, 15 * spacing]);
+    for (let z = 0; z < 2; z++)
+      for (let y = 0; y < 2; y++)
+        for (let x = 0; x < 2; x++) {
+          expect(b[(z * 6 + y) * 6 + x]).toBe(a[((z + 4) * 6 + (y + 4)) * 6 + (x + 4)]);
+        }
+  });
+});
+
+describe("compileDensityPoints", () => {
+  it("matches the grid compiler at the same points", async () => {
+    const doc = presets[0]!.document;
+    const grid: Grid = { origin: [0, 0, 0], resolution: [3, 3, 3], spacing: 9 };
+    const c = compileDensity(doc, grid.resolution);
+    const gridOut = (await compileCpu(c.graph).run(c.inputsFor(grid))).density!;
+    const pts = { x: [] as number[], y: [] as number[], z: [] as number[] };
+    for (let z = 0; z < 3; z++) for (let y = 0; y < 3; y++) for (let x = 0; x < 3; x++) pts.x.push(x * 9), pts.y.push(y * 9), pts.z.push(z * 9);
+    const p = compileDensityPoints(doc, 27);
+    const pointOut = (await compileCpu(p.graph).run(p.inputsFor(pts))).density!;
+    expectClose(pointOut, gridOut, 1e-6);
   });
 });
