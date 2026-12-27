@@ -1,0 +1,276 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { graphStats } from "@ahoge/graph";
+import {
+  compileDensity,
+  parseDensityDocument,
+  presets as densityPresets,
+  samplePoints,
+  Seed,
+  type CompiledDensity,
+  type DensityDocument,
+  type Grid,
+} from "@ahoge/density";
+import { cosmicWebDocument, defaultUniverse } from "@ahoge/cosmos";
+import { drawDensity, type ViewAxis, type ViewMode } from "./render";
+import { BACKENDS, executorFor, type BackendId } from "./run";
+import { PointCloudView } from "./PointCloudView";
+
+type Mode = ViewMode | "points";
+
+interface PlaygroundPreset {
+  name: string;
+  description: string;
+  document: DensityDocument;
+  grid: Grid;
+  mode?: Mode;
+}
+
+const presets: PlaygroundPreset[] = [
+  {
+    name: "Cosmic web",
+    description:
+      "From @ahoge/cosmos: warped cellular noise, dense along filaments where three voids meet, fainter on the walls between two. Points are galaxies scattered by density.",
+    document: cosmicWebDocument(defaultUniverse),
+    grid: { origin: [0, 0, 0], resolution: [128, 128, 128], spacing: 1.5 },
+    mode: "points",
+  },
+  ...densityPresets,
+];
+
+type Vec3 = [number, number, number];
+
+interface Result {
+  data: Float32Array;
+  grid: Grid;
+  resolution: Vec3;
+  ms: number;
+  backend: BackendId;
+}
+
+function Vec3Input({ label, value, onChange, step, min }: { label: string; value: Vec3; onChange: (v: Vec3) => void; step?: number; min?: number }) {
+  return (
+    <label className="field">
+      <span>{label}</span>
+      <div className="vec3">
+        {value.map((v, i) => (
+          <input
+            key={i}
+            type="number"
+            value={v}
+            step={step}
+            min={min}
+            onChange={(e) => {
+              const next = [...value] as Vec3;
+              next[i] = Number(e.target.value);
+              onChange(next);
+            }}
+          />
+        ))}
+      </div>
+    </label>
+  );
+}
+
+export function App() {
+  const [presetIndex, setPresetIndex] = useState(0);
+  const preset = presets[presetIndex]!;
+  const [text, setText] = useState(() => JSON.stringify(preset.document, null, 2));
+  const [origin, setOrigin] = useState<Vec3>(preset.grid.origin);
+  const [resolution, setResolution] = useState<Vec3>(preset.grid.resolution);
+  const [spacing, setSpacing] = useState(typeof preset.grid.spacing === "number" ? preset.grid.spacing : 1);
+  const [backend, setBackend] = useState<BackendId>("tfjs-webgpu");
+  const [axis, setAxis] = useState<ViewAxis>("z");
+  const [slice, setSlice] = useState(48);
+  const [mode, setMode] = useState<Mode>(preset.mode ?? "solid");
+  const [gain, setGain] = useState(0.35);
+  const [pointSize, setPointSize] = useState(1.2);
+  const [result, setResult] = useState<Result>();
+  const [error, setError] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const [runCount, setRunCount] = useState(0);
+  const canvas = useRef<HTMLCanvasElement>(null);
+
+  const choosePreset = (i: number) => {
+    const p = presets[i]!;
+    setPresetIndex(i);
+    setText(JSON.stringify(p.document, null, 2));
+    setOrigin(p.grid.origin);
+    setResolution(p.grid.resolution);
+    setSpacing(typeof p.grid.spacing === "number" ? p.grid.spacing : 1);
+    setMode(p.mode ?? "solid");
+  };
+
+  // Compiling depends only on the document and the resolution; moving the
+  // grid reuses the same graph with new coordinate inputs.
+  const compiled = useMemo((): { value?: CompiledDensity; doc?: DensityDocument; error?: string; ms?: number } => {
+    try {
+      const start = performance.now();
+      const doc = parseDensityDocument(JSON.parse(text));
+      const value = compileDensity(doc, resolution);
+      return { value, doc, ms: performance.now() - start };
+    } catch (e) {
+      return { error: e instanceof Error ? e.message : String(e) };
+    }
+  }, [text, resolution[0], resolution[1], resolution[2]]);
+
+  useEffect(() => {
+    if (!compiled.value) return;
+    const c = compiled.value;
+    const grid: Grid = { origin, resolution: c.resolution, spacing };
+    let stale = false;
+    const timer = setTimeout(async () => {
+      setBusy(true);
+      try {
+        const exec = await executorFor(backend, c.graph);
+        const start = performance.now();
+        const out = await exec.run(c.inputsFor(grid));
+        if (stale) return;
+        setResult({ data: out.density as Float32Array, grid, resolution: c.resolution, ms: performance.now() - start, backend });
+        setError(undefined);
+      } catch (e) {
+        if (!stale) setError(e instanceof Error ? e.message : String(e));
+      } finally {
+        if (!stale) setBusy(false);
+      }
+    }, 250);
+    return () => {
+      stale = true;
+      clearTimeout(timer);
+    };
+  }, [compiled.value, origin[0], origin[1], origin[2], spacing, backend, runCount]);
+
+  useEffect(() => {
+    if (result && canvas.current && mode !== "points") drawDensity(canvas.current, result.data, result.resolution, axis, slice, mode);
+  }, [result, axis, slice, mode]);
+
+  // Points are keyed by the document's seed, so the same document and grid
+  // always scatter the same points.
+  const pointSeed = compiled.doc ? Seed.of(compiled.doc.seed).fork("points") : undefined;
+  const cloud = useMemo(
+    () => (mode === "points" && result && pointSeed ? samplePoints(result.data, result.grid, pointSeed, { gain }) : undefined),
+    [mode, result, pointSeed?.value, gain],
+  );
+  const view = useMemo(() => {
+    if (!result) return undefined;
+    const g = result.grid;
+    const s = typeof g.spacing === "number" ? [g.spacing, g.spacing, g.spacing] : g.spacing;
+    const size = g.resolution.map((n, i) => n * s[i]!);
+    return {
+      center: g.origin.map((o, i) => o + size[i]! / 2) as Vec3,
+      extent: Math.max(...size),
+    };
+  }, [result]);
+
+  const depth = resolution[{ x: 0, y: 1, z: 2 }[axis]] ?? 1;
+  const stats = compiled.value ? graphStats(compiled.value.graph) : undefined;
+
+  return (
+    <div className="app">
+      <aside className="panel">
+        <h1>nn · density playground</h1>
+        <label className="field">
+          <span>Preset</span>
+          <select value={presetIndex} onChange={(e) => choosePreset(Number(e.target.value))}>
+            {presets.map((p, i) => (
+              <option key={p.name} value={i}>{p.name}</option>
+            ))}
+          </select>
+        </label>
+        <p className="hint">{preset.description}</p>
+        <label className="field grow">
+          <span>Density document (JSON)</span>
+          <textarea spellCheck={false} value={text} onChange={(e) => setText(e.target.value)} />
+        </label>
+        {compiled.error && <pre className="error">{compiled.error}</pre>}
+      </aside>
+
+      <main className="main">
+        <div className="controls">
+          <Vec3Input label="Origin" value={origin} onChange={setOrigin} step={8} />
+          <Vec3Input label="Resolution" value={resolution} onChange={(v) => setResolution(v.map((n) => Math.max(1, Math.min(256, Math.round(n)))) as Vec3)} min={1} />
+          <label className="field">
+            <span>Spacing</span>
+            <input type="number" value={spacing} step={0.25} min={0.01} onChange={(e) => setSpacing(Number(e.target.value) || 1)} />
+          </label>
+          <label className="field">
+            <span>Backend</span>
+            <select value={backend} onChange={(e) => setBackend(e.target.value as BackendId)}>
+              {BACKENDS.map((b) => (
+                <option key={b.id} value={b.id}>{b.label}</option>
+              ))}
+            </select>
+          </label>
+          <button onClick={() => setRunCount((n) => n + 1)} disabled={!compiled.value}>Run again</button>
+        </div>
+
+        <div className="controls">
+          <label className="field">
+            <span>View</span>
+            <select value={mode} onChange={(e) => setMode(e.target.value as Mode)}>
+              <option value="points">3D points (scattered by density)</option>
+              <option value="solid">Solid (density &gt; 0)</option>
+              <option value="values">Values (−1 … 1)</option>
+              <option value="projection">Projection (sum through grid)</option>
+            </select>
+          </label>
+          {mode === "points" ? (
+            <>
+              <label className="field grow">
+                <span>Point probability per unit density: {gain.toFixed(2)}</span>
+                <input type="range" min={0.02} max={2} step={0.01} value={gain} onChange={(e) => setGain(Number(e.target.value))} />
+              </label>
+              <label className="field grow">
+                <span>Point size: {pointSize.toFixed(1)}</span>
+                <input type="range" min={0.2} max={4} step={0.1} value={pointSize} onChange={(e) => setPointSize(Number(e.target.value))} />
+              </label>
+            </>
+          ) : (
+          <>
+          <label className="field">
+            <span>Look along</span>
+            <select value={axis} onChange={(e) => setAxis(e.target.value as ViewAxis)}>
+              <option value="z">z (front)</option>
+              <option value="x">x (side)</option>
+              <option value="y">y (top)</option>
+            </select>
+          </label>
+          <label className="field grow">
+            <span>Slice {Math.min(slice, depth - 1)} / {depth - 1}</span>
+            <input type="range" min={0} max={depth - 1} value={Math.min(slice, depth - 1)} disabled={mode === "projection"} onChange={(e) => setSlice(Number(e.target.value))} />
+          </label>
+          </>
+          )}
+        </div>
+
+        <div className="stage">
+          {mode === "points" ? (
+            cloud && view && <PointCloudView cloud={cloud} center={view.center} extent={view.extent} pointSize={pointSize} />
+          ) : (
+            <canvas ref={canvas} className={busy ? "busy" : undefined} />
+          )}
+        </div>
+
+        <div className="status">
+          {error ? (
+            <span className="error-text">{error}</span>
+          ) : result ? (
+            <span>
+              {result.resolution.join("×")} = {(result.data.length / 1e6).toFixed(2)}M samples in {result.ms.toFixed(1)} ms on{" "}
+              {BACKENDS.find((b) => b.id === result.backend)?.label}
+              {cloud && ` · ${cloud.count.toLocaleString()} points${cloud.truncated ? " (capped)" : ""}`}
+              {busy && " · running…"}
+            </span>
+          ) : (
+            <span>{busy ? "Running…" : "—"}</span>
+          )}
+          {stats && compiled.ms !== undefined && (
+            <span className="muted">
+              Graph: {stats.nodes} nodes, compiled in {compiled.ms.toFixed(1)} ms ·{" "}
+              {Object.entries(stats.byOp).map(([op, n]) => `${op} ${n}`).join(", ")}
+            </span>
+          )}
+        </div>
+      </main>
+    </div>
+  );
+}
