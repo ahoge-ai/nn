@@ -11,7 +11,7 @@ import {
   type Grid,
   type PointCloud,
 } from "@ahoge/density";
-import { cosmicWebDocument, defaultUniverse, galaxiesIn, type UniverseConfig } from "@ahoge/cosmos";
+import { cosmicWebDocument, cosmicWebSeed, defaultUniverse, galaxiesIn, type UniverseConfig } from "@ahoge/cosmos";
 import { drawDensity, type ViewAxis, type ViewMode } from "./render";
 import { BACKENDS, executorFactory, executorFor, type BackendId } from "./run";
 import { PointCloudView } from "./PointCloudView";
@@ -76,6 +76,7 @@ function Vec3Input({ label, value, onChange, step, min }: { label: string; value
 }
 
 export function App() {
+  const [seed, setSeed] = useState(12345);
   const [presetIndex, setPresetIndex] = useState(0);
   const preset = presets[presetIndex]!;
   const [text, setText] = useState(() => JSON.stringify(preset.document, null, 2));
@@ -107,16 +108,24 @@ export function App() {
 
   // Compiling depends only on the document and the resolution; moving the
   // grid reuses the same graph with new coordinate inputs.
+  // A universe preset whose JSON hasn't been edited shows that universe, with
+  // the seed field as its universe seed.
+  const universe = useMemo(
+    () => (preset.universe && text === JSON.stringify(preset.document, null, 2) ? { ...preset.universe, seed } : undefined),
+    [preset, text, seed],
+  );
+  const compileSeed = universe ? cosmicWebSeed(universe) : Seed.from(seed);
+
   const compiled = useMemo((): { value?: CompiledDensity; doc?: DensityDocument; error?: string; ms?: number } => {
     try {
       const start = performance.now();
       const doc = parseDensityDocument(JSON.parse(text));
-      const value = compileDensity(doc, resolution);
+      const value = compileDensity(compileSeed, doc, resolution);
       return { value, doc, ms: performance.now() - start };
     } catch (e) {
       return { error: e instanceof Error ? e.message : String(e) };
     }
-  }, [text, resolution[0], resolution[1], resolution[2]]);
+  }, [text, compileSeed.value, resolution[0], resolution[1], resolution[2]]);
 
   useEffect(() => {
     if (!compiled.value) return;
@@ -150,13 +159,12 @@ export function App() {
 
   // Points are keyed by the document's seed, so the same document and grid
   // always scatter the same points.
-  const pointSeed = compiled.doc ? Seed.of(compiled.doc.seed).fork("points") : undefined;
-  // A universe preset whose JSON hasn't been edited shows its real galaxies:
-  // discrete objects on the universe's own lattice, independent of the grid.
-  const universe = preset.universe && text === JSON.stringify(preset.document, null, 2) ? preset.universe : undefined;
+  const pointSeed = Seed.from(seed).fork("points");
+  // With a universe, points are its real galaxies: discrete objects on the
+  // universe's own lattice, independent of the grid.
   const scattered = useMemo(
-    () => (mode === "points" && !universe && result && pointSeed ? samplePoints(result.data, result.grid, pointSeed, { gain }) : undefined),
-    [mode, universe, result, pointSeed?.value, gain],
+    () => (mode === "points" && !universe && result ? samplePoints(result.data, result.grid, pointSeed, { gain }) : undefined),
+    [mode, universe, result, pointSeed.value, gain],
   );
   const [galaxies, setGalaxies] = useState<{ cloud: PointCloud; ms: number }>();
   useEffect(() => {
@@ -222,6 +230,21 @@ export function App() {
 
       <main className="main">
         <div className="controls">
+          <label className="field">
+            <span>Seed</span>
+            <div className="seed">
+              <input type="number" value={seed} min={0} step={1} onChange={(e) => setSeed(Math.trunc(Number(e.target.value)) || 0)} />
+              <button
+                type="button"
+                className="icon"
+                title="New random seed"
+                aria-label="New random seed"
+                onClick={() => setSeed(Math.floor(Math.random() * 2 ** 32))}
+              >
+                ↻
+              </button>
+            </div>
+          </label>
           <Vec3Input label="Origin" value={origin} onChange={setOrigin} step={8} />
           <Vec3Input label="Resolution" value={resolution} onChange={(v) => setResolution(v.map((n) => Math.max(1, Math.min(256, Math.round(n)))) as Vec3)} min={1} />
           <label className="field">

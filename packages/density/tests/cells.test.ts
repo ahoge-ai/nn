@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { compileCpu } from "@ahoge/graph/cpu";
 import { cells, compileDensity, noiseTables, sampleDensity, samplePoints, Seed, type DensityDocument, type Grid } from "../src/index";
 
+const S = Seed.from(12345);
+
 describe("cellular noise", () => {
   it("orders its distances and stays within the 27 cells", () => {
     const t = noiseTables(9);
@@ -15,9 +17,9 @@ describe("cellular noise", () => {
 
   for (const output of ["f1", "f2", "f3", "f2-f1", "f3-f1"] as const) {
     it(`compiles to the same values as the reference: ${output}`, async () => {
-      const doc: DensityDocument = { seed: 4, density: { type: "cells", frequency: 0.21, output } };
+      const doc: DensityDocument = { density: { type: "cells", frequency: 0.21, output } };
       const grid: Grid = { origin: [-7, 3, 11], resolution: [8, 6, 5], spacing: 1.3 };
-      const c = compileDensity(doc, grid.resolution);
+      const c = compileDensity(S, doc, grid.resolution);
       const out = (await compileCpu(c.graph).run(c.inputsFor(grid))).density!;
       const [nx, ny] = grid.resolution;
       let worst = 0;
@@ -26,16 +28,16 @@ describe("cellular noise", () => {
         const y = Math.floor(i / nx) % ny;
         const z = Math.floor(i / (nx * ny));
         const p = [-7 + x * 1.3, 3 + y * 1.3, 11 + z * 1.3].map(Math.fround);
-        worst = Math.max(worst, Math.abs(out[i]! - sampleDensity(doc, p[0]!, p[1]!, p[2]!)));
+        worst = Math.max(worst, Math.abs(out[i]! - sampleDensity(S, doc, p[0]!, p[1]!, p[2]!)));
       }
       expect(worst).toBeLessThan(1e-4);
     });
   }
 
   it("shares the work between outputs of the same cells", () => {
-    const one = compileDensity({ seed: 1, density: { type: "cells", output: "f3" } }, [4, 4, 4]).graph.nodes.length;
-    const two = compileDensity(
-      { seed: 1, density: { type: "add", args: [{ type: "cells", output: "f3" }, { type: "cells", output: "f1" }] } },
+    const one = compileDensity(S, { density: { type: "cells", output: "f3" } }, [4, 4, 4]).graph.nodes.length;
+    const two = compileDensity(S, 
+      { density: { type: "add", args: [{ type: "cells", output: "f3" }, { type: "cells", output: "f1" }] } },
       [4, 4, 4],
     ).graph.nodes.length;
     // Only the extra sqrt, the add and the like are new.

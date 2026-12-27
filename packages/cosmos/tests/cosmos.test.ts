@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { compileCpu } from "@ahoge/graph/cpu";
 import { compileDensity, parseDensityDocument, samplePoints, type Grid } from "@ahoge/density";
-import { cosmicWebDocument, defaultUniverse, galaxySeed, type UniverseConfig } from "../src/index";
+import { cosmicWebDocument, cosmicWebSeed, defaultUniverse, galaxySeed, type UniverseConfig } from "../src/index";
 
 const grid: Grid = { origin: [0, 0, 0], resolution: [24, 24, 24], spacing: 4 };
 
 async function galaxies(config: UniverseConfig) {
-  const c = compileDensity(cosmicWebDocument(config), grid.resolution);
+  const c = compileDensity(cosmicWebSeed(config), cosmicWebDocument(config), grid.resolution);
   const { density } = await compileCpu(c.graph).run(c.inputsFor(grid));
   return { density: density!, points: samplePoints(density!, grid, galaxySeed(config), { gain: 0.5 }) };
 }

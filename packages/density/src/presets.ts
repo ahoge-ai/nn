@@ -22,14 +22,13 @@ export const presets: Preset[] = [
     name: "Terrain",
     description: "A height gradient plus fBm noise. Positive is solid, as in Minecraft.",
     grid: cube,
-    document: { seed: 12345, density: terrain },
+    document: { density: terrain },
   },
   {
     name: "Terrain with caves",
     description: "The terrain, carved by thin tunnels where a second noise crosses zero.",
     grid: cube,
     document: {
-      seed: 12345,
       definitions: {
         terrain,
         tunnels: {
@@ -52,7 +51,6 @@ export const presets: Preset[] = [
     description: "Noise sampled at positions pushed around by other noise.",
     grid: cube,
     document: {
-      seed: 7,
       definitions: {
         warp: { type: "noise", seed: 10, frequency: 1 / 40, octaves: 3, amplitude: 24 },
       },
@@ -74,7 +72,6 @@ export const presets: Preset[] = [
     description: "A ball of ridged noise fading out from the centre.",
     grid: { origin: [-48, -48, -48], resolution: [96, 96, 96], spacing: 1 },
     document: {
-      seed: 99,
       density: {
         type: "mul",
         args: [

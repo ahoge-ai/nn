@@ -12,7 +12,7 @@
 import type { Executor, Graph } from "@ahoge/graph";
 import { compileCpu } from "@ahoge/graph/cpu";
 import { compileDensityPoints, type CompiledPoints, type Seed } from "@ahoge/density";
-import { cosmicWebDocument, galaxySeed, type UniverseConfig } from "./index";
+import { cosmicWebDocument, cosmicWebSeed, galaxySeed, type UniverseConfig } from "./index";
 
 export type Vec3 = [number, number, number];
 
@@ -73,11 +73,12 @@ function existenceRoll(config: UniverseConfig, id: GalaxyId): number {
 const compiledCache = new Map<string, CompiledPoints>();
 function compiledFor(config: UniverseConfig, count: number): CompiledPoints {
   const doc = cosmicWebDocument(config);
-  const key = `${JSON.stringify(doc)}|${count}`;
+  const seed = cosmicWebSeed(config);
+  const key = `${seed.value}|${JSON.stringify(doc)}|${count}`;
   let c = compiledCache.get(key);
   if (!c) {
     if (compiledCache.size > 8) compiledCache.clear();
-    c = compileDensityPoints(doc, count);
+    c = compileDensityPoints(seed, doc, count);
     compiledCache.set(key, c);
   }
   return c;

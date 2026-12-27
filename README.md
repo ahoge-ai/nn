@@ -61,9 +61,15 @@ galaxy right at the existence threshold.
 
 ## Density documents
 
+A document is a seed-free recipe; the seed is the first argument when
+compiling, so one document gives a different variation per seed:
+
+```ts
+compileDensity(Seed.from(12345), doc, [96, 96, 96]);
+```
+
 ```json
 {
-  "seed": 12345,
   "definitions": {
     "hills": { "type": "noise", "seed": 1, "frequency": 0.02, "octaves": 5 }
   },
@@ -86,8 +92,8 @@ edges where three cells meet). `noise` takes `seed`, `frequency`, `octaves`, `la
 `persistence`, `amplitude`, and an optional `at: [x, y, z]` of functions to
 warp where it samples. See `packages/density/src/schema.ts`.
 
-A document is compiled for a grid *resolution* (`compileDensity`) or for a
-list of points (`compileDensityPoints`). The grid's origin and spacing are
+A document is compiled with a seed for a grid *resolution* (`compileDensity`)
+or for a list of points (`compileDensityPoints`). The grid's origin and spacing are
 graph inputs, so moving the grid reuses the compiled graph. The output has
 shape `[nz, ny, nx]`. When the origin is a whole number of spacings,
 coordinates come from global lattice indices, so overlapping chunks agree

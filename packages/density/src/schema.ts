@@ -24,7 +24,7 @@ export type Axis = "x" | "y" | "z";
 
 export interface NoiseFn {
   type: "noise";
-  /** Mixed with the document seed; give two noises different seeds to decorrelate them. */
+  /** Mixed with the compile seed; give two noises different seeds to decorrelate them. */
   seed?: number;
   /** Cycles per world unit, per axis or for all three. Default 1. */
   frequency?: number | [number, number, number];
@@ -53,8 +53,11 @@ export interface CellsFn {
   at?: [DensityFn, DensityFn, DensityFn];
 }
 
+/**
+ * A seed-free recipe for a density field. The seed is supplied when
+ * compiling, so one document gives a different variation per seed.
+ */
 export interface DensityDocument {
-  seed: number;
   definitions?: Record<string, DensityFn>;
   density: DensityFn;
 }
@@ -114,7 +117,6 @@ export const densityFnSchema: z.ZodType<DensityFn> = z.lazy(() =>
 
 export const densityDocumentSchema: z.ZodType<DensityDocument> = z
   .object({
-    seed: z.number().int(),
     definitions: z.record(z.string(), densityFnSchema).optional(),
     density: densityFnSchema,
   })

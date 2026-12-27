@@ -51,6 +51,35 @@ describe("galaxiesIn", () => {
     expect(await union([...pieces].reverse())).toEqual(whole);
   });
 
+  it("keeps G(A ∪ B) = G(A) ∪ G(B) when the cut runs through a galaxy's own cell", async () => {
+    const whole = await galaxiesIn(config, region);
+    const c = config.galaxies.cellSize;
+    // For a few galaxies, cut each axis inside their owning cell, once on
+    // each side of the galaxy, so the cell is split between A and B.
+    let cuts = 0;
+    for (const g of whole.slice(0, 6)) {
+      for (let axis = 0; axis < 3; axis++) {
+        const cellStart = g.id.cell[axis]! * c;
+        const p = g.position[axis]!;
+        for (const cut of [(cellStart + p) / 2, (p + cellStart + c) / 2]) {
+          // A cell at the region's edge can stick out of it; only cut inside the region.
+          if (cut <= region.min[axis]! || cut >= region.max[axis]!) continue;
+          const a: Box = { min: [...region.min], max: [...region.max] };
+          const b: Box = { min: [...region.min], max: [...region.max] };
+          a.max[axis] = cut;
+          b.min[axis] = cut;
+          const [ga, gb] = [await galaxiesIn(config, a), await galaxiesIn(config, b)];
+          // The galaxy is returned exactly once, by the half that contains its position.
+          expect(ga.some((x) => x.key === g.key)).toBe(p < cut);
+          expect(gb.some((x) => x.key === g.key)).toBe(p >= cut);
+          expect(summary([...ga, ...gb]).sort()).toEqual(summary(whole).sort());
+          cuts++;
+        }
+      }
+    }
+    expect(cuts).toBeGreaterThan(20);
+  });
+
   it("doesn't depend on the evaluation batch size", async () => {
     const whole = summary(await galaxiesIn(config, region)).sort();
     expect(await union([region], 1)).toEqual(whole);

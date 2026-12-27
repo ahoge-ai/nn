@@ -1,6 +1,6 @@
 import { GraphBuilder, type Graph, type Operand } from "@ahoge/graph";
 import { cells, cellsGraph, noiseTables, perlin, perlinGraph, type NoiseTables } from "./noise";
-import { mixSeed } from "./seed";
+import { mixSeed, type Seed } from "./seed";
 import type { CellsFn, DensityDocument, DensityFn, Grid, NoiseFn } from "./schema";
 
 /** The resolved octaves of a noise function: seed, per-axis frequency, weight. */
@@ -20,7 +20,7 @@ function tablesFor(seed: number): NoiseTables {
   return t;
 }
 
-function octavesOf(doc: DensityDocument, fn: NoiseFn): Octave[] {
+function octavesOf(seed: Seed, fn: NoiseFn): Octave[] {
   const base = frequencyOf(fn.frequency);
   const count = fn.octaves ?? 1;
   const lacunarity = fn.lacunarity ?? 2;
@@ -32,7 +32,7 @@ function octavesOf(doc: DensityDocument, fn: NoiseFn): Octave[] {
   for (let i = 0; i < count; i++) {
     const f = lacunarity ** i;
     octaves.push({
-      tables: tablesFor(mixSeed(doc.seed, fn.seed ?? 0, i)),
+      tables: tablesFor(mixSeed(seed.value, fn.seed ?? 0, i)),
       frequency: [base[0]! * f, base[1]! * f, base[2]! * f],
       weight: (amplitude * persistence ** i) / total,
     });
@@ -58,7 +58,7 @@ abstract class Walker<T> {
   private memo = new Map<string, T>();
   private active = new Set<string>();
 
-  constructor(protected doc: DensityDocument) {}
+  constructor(protected seed: Seed, protected doc: DensityDocument) {}
 
   protected abstract constant(v: number): T;
   protected abstract coord(axis: 0 | 1 | 2): T;
@@ -129,7 +129,7 @@ abstract class Walker<T> {
       case "noise": {
         const [px, py, pz] = this.sampleAt(fn.at);
         let sum: T | undefined;
-        for (const o of octavesOf(this.doc, fn)) {
+        for (const o of octavesOf(this.seed, fn)) {
           const n = this.noise(
             o.tables,
             this.mul(px, this.constant(o.frequency[0])),
@@ -144,7 +144,7 @@ abstract class Walker<T> {
       case "cells": {
         const [px, py, pz] = this.sampleAt(fn.at);
         const f = frequencyOf(fn.frequency);
-        const tables = tablesFor(mixSeed(this.doc.seed, fn.seed ?? 0, 0x63656c6c));
+        const tables = tablesFor(mixSeed(this.seed.value, fn.seed ?? 0, 0x63656c6c));
         const [f1, f2, f3] = this.cells(
           tables,
           this.mul(px, this.constant(f[0])),
@@ -174,8 +174,8 @@ abstract class Walker<T> {
 }
 
 class GraphWalker extends Walker<Operand> {
-  constructor(doc: DensityDocument, private b: GraphBuilder, private coords: [Operand, Operand, Operand]) {
-    super(doc);
+  constructor(seed: Seed, doc: DensityDocument, private b: GraphBuilder, private coords: [Operand, Operand, Operand]) {
+    super(seed, doc);
   }
   protected constant(v: number) { return this.b.constant(v); }
   protected coord(axis: 0 | 1 | 2) { return this.coords[axis]; }
@@ -192,8 +192,8 @@ class GraphWalker extends Walker<Operand> {
 }
 
 class ScalarWalker extends Walker<number> {
-  constructor(doc: DensityDocument, private p: [number, number, number]) {
-    super(doc);
+  constructor(seed: Seed, doc: DensityDocument, private p: [number, number, number]) {
+    super(seed, doc);
   }
   protected constant(v: number) { return v; }
   protected coord(axis: 0 | 1 | 2) { return this.p[axis]; }
@@ -212,8 +212,8 @@ class ScalarWalker extends Walker<number> {
 }
 
 /** Evaluates a document at one point, without a graph. The reference for tests. */
-export function sampleDensity(doc: DensityDocument, x: number, y: number, z: number): number {
-  return new ScalarWalker(doc, [x, y, z]).eval(doc.density);
+export function sampleDensity(seed: Seed, doc: DensityDocument, x: number, y: number, z: number): number {
+  return new ScalarWalker(seed, doc, [x, y, z]).eval(doc.density);
 }
 
 export interface CompiledDensity {
@@ -224,7 +224,9 @@ export interface CompiledDensity {
 }
 
 /**
- * Compiles a document for a grid resolution. The output `density` has shape
+ * Compiles a document for a grid resolution, with `seed` choosing which
+ * random variation of the document you get (the document itself is a
+ * seed-free recipe). The output `density` has shape
  * [nz, ny, nx], so the sample (x, y, z) sits at index (z * ny + y) * nx + x.
  *
  * Coordinates enter as three small 1-D inputs shaped to broadcast ([1, 1, nx],
@@ -232,7 +234,7 @@ export interface CompiledDensity {
  * inputs only, not a new graph, and work that depends on fewer axes stays
  * smaller than the full grid.
  */
-export function compileDensity(doc: DensityDocument, resolution: [number, number, number]): CompiledDensity {
+export function compileDensity(seed: Seed, doc: DensityDocument, resolution: [number, number, number]): CompiledDensity {
   const [nx, ny, nz] = resolution;
   const b = new GraphBuilder();
   const coords: [Operand, Operand, Operand] = [
@@ -240,7 +242,7 @@ export function compileDensity(doc: DensityDocument, resolution: [number, number
     b.input("y", [1, ny, 1]),
     b.input("z", [nz, 1, 1]),
   ];
-  const value = new GraphWalker(doc, b, coords).eval(doc.density);
+  const value = new GraphWalker(seed, doc, b, coords).eval(doc.density);
   const shape = [nz, ny, nx];
   // Make sure the output covers the whole grid even if it ignores an axis.
   const graph = b.build({ density: b.expand(value, shape) });
@@ -283,10 +285,10 @@ export interface CompiledPoints {
  * than a grid. The output `density` has shape [count]. Each point's value
  * depends only on that point, so how points are batched doesn't matter.
  */
-export function compileDensityPoints(doc: DensityDocument, count: number): CompiledPoints {
+export function compileDensityPoints(seed: Seed, doc: DensityDocument, count: number): CompiledPoints {
   const b = new GraphBuilder();
   const coords: [Operand, Operand, Operand] = [b.input("x", [count]), b.input("y", [count]), b.input("z", [count])];
-  const value = new GraphWalker(doc, b, coords).eval(doc.density);
+  const value = new GraphWalker(seed, doc, b, coords).eval(doc.density);
   const graph = b.build({ density: b.expand(value, [count]) });
   const take = (a: ArrayLike<number>) => {
     if (a.length !== count) throw new Error(`Expected ${count} coordinates, got ${a.length}`);

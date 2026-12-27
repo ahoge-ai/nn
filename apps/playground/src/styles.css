@@ -44,6 +44,10 @@ h1 { font-size: 16px; margin: 0 0 4px; font-weight: 600; }
 .vec3 { display: flex; gap: 4px; }
 .vec3 input { width: 72px; }
 
+.seed { display: flex; gap: 4px; }
+.seed input { width: 120px; }
+button.icon { padding: 5px 9px; font-size: 15px; line-height: 1; }
+
 input, select, textarea, button {
   font: inherit;
   color: inherit;

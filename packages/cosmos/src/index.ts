@@ -56,6 +56,11 @@ export function universeSeed(config: UniverseConfig): Seed {
   return Seed.from(config.seed);
 }
 
+/** The seed to compile the cosmic web document with. */
+export function cosmicWebSeed(config: UniverseConfig): Seed {
+  return universeSeed(config).fork("cosmic-web");
+}
+
 /** The seed of the galaxy layer; each galaxy forks its own from this. */
 export function galaxySeed(config: UniverseConfig): Seed {
   return universeSeed(config).fork("galaxies");
@@ -73,10 +78,11 @@ const ramp = (distance: DensityFn, width: number): DensityFn => ({
  * cellular noise; density peaks along the edges where three cells meet
  * (filaments), with fainter sheets where two meet (walls), and is broken
  * into clumps by fBm.
+ *
+ * Compile it with `cosmicWebSeed(config)`.
  */
 export function cosmicWebDocument(config: UniverseConfig): DensityDocument {
   const web = config.web;
-  const seed = universeSeed(config).fork("cosmic-web");
   const warpNoise = (s: number): DensityFn => ({
     type: "noise",
     seed: s,
@@ -91,7 +97,6 @@ export function cosmicWebDocument(config: UniverseConfig): DensityDocument {
   ];
   const cells = (output: "f2-f1" | "f3-f1"): DensityFn => ({ type: "cells", seed: 10, frequency: 1 / web.cellSize, output, at });
   return {
-    seed: seed.value,
     definitions: {
       filaments: { type: "cube", arg: ramp(cells("f3-f1"), web.filamentWidth) },
       walls: { type: "mul", args: [{ type: "square", arg: ramp(cells("f2-f1"), web.wallWidth) }, web.wallStrength] },
